@@ -1,0 +1,226 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<title>Blutdruck-Tagebuch</title>
+<meta name="claude:search" content="Blutdruck-Tagebuch: Messwerte (systolisch, diastolisch, Puls) per Foto vom Messgerät auslesen oder manuell eintragen, in einer Tabelle ansehen und als CSV exportieren. Schlichte Tracker-App, auch Blutdruck-Tracker oder Blutdruckpass genannt.">
+<meta name="theme-color" content="#c0392b">
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<style>
+:root{--bg:#f6f7f9;--card:#fff;--tx:#1b1f24;--mu:#66707d;--bd:#dde1e6;--ac:#c0392b;--acx:#fff;--ok:#2e8b57;--wa:#d68910;--hi:#c0392b;
+box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px);color-scheme:light}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#14171a;--card:#1f2428;--tx:#eceff3;--mu:#9aa4b0;--bd:#343b42;--ac:#e5675a;--acx:#14171a;--ok:#5ec48a;--wa:#f0b04a;--hi:#ef7a6e;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#14171a;--card:#1f2428;--tx:#eceff3;--mu:#9aa4b0;--bd:#343b42;--ac:#e5675a;--acx:#14171a;--ok:#5ec48a;--wa:#f0b04a;--hi:#ef7a6e;color-scheme:dark}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--tx);font:16px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+main{max-width:720px;margin:0 auto;padding:16px}
+h1{font-size:1.4rem;margin:.2em 0 .8em}
+.card{background:var(--card);border:1px solid var(--bd);border-radius:14px;padding:14px;margin-bottom:14px}
+h2{font-size:1rem;margin:0 0 10px}
+.row{display:flex;gap:8px;flex-wrap:wrap}
+.f{flex:1 1 90px;display:flex;flex-direction:column;font-size:.8rem;color:var(--mu)}
+input{font:inherit;color:var(--tx);background:var(--bg);border:1px solid var(--bd);border-radius:9px;padding:9px;width:100%;margin-top:3px}
+button{font:inherit;border:1px solid var(--bd);background:var(--card);color:var(--tx);border-radius:9px;padding:9px 14px;cursor:pointer}
+button.p{background:var(--ac);color:var(--acx);border-color:var(--ac);font-weight:600}
+button:disabled{opacity:.5}
+.msg{font-size:.9rem;margin:8px 0 0;color:var(--mu)}
+.msg.e{color:var(--hi)}
+.tw{overflow-x:auto}
+table{width:100%;border-collapse:collapse;font-size:.92rem}
+th,td{text-align:left;padding:8px 6px;border-bottom:1px solid var(--bd);white-space:nowrap}
+th{color:var(--mu);font-weight:600;font-size:.8rem}
+.dot{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:6px}
+.x{border:none;background:none;color:var(--mu);padding:2px 8px}
+.bar{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:10px}
+.hint{font-size:.78rem;color:var(--mu);margin-top:6px}
+.sum{display:flex;gap:10px;flex-wrap:wrap;font-size:.85rem;color:var(--mu);margin-bottom:8px}
+.cd{--bl:#2f6fb5}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]) .cd{--bl:#6aa6e8}}
+:root[data-theme="dark"] .cd{--bl:#6aa6e8}
+#chart svg{display:block}
+</style>
+</head>
+<body>
+<main>
+<h1>Blutdruck-Tagebuch</h1>
+
+<section class="card">
+  <h2>Messung per Foto erfassen</h2>
+  <input id="photo" type="file" accept="image/*">
+  <p class="msg" id="pmsg">Foto vom Display des Messgeräts auswählen. Die erkannten Werte erscheinen unten zur Kontrolle.</p>
+</section>
+
+<section class="card">
+  <h2>Messung eintragen</h2>
+  <div class="row">
+    <label class="f">Datum<input id="d" type="date"></label>
+    <label class="f">Uhrzeit<input id="t" type="time"></label>
+  </div>
+  <div class="row" style="margin-top:8px">
+    <label class="f">Systolisch<input id="s" type="number" inputmode="numeric" min="50" max="300" placeholder="120"></label>
+    <label class="f">Diastolisch<input id="di" type="number" inputmode="numeric" min="30" max="200" placeholder="80"></label>
+    <label class="f">Puls<input id="pu" type="number" inputmode="numeric" min="20" max="250" placeholder="70"></label>
+  </div>
+  <label class="f" style="margin-top:8px">Notiz (optional)<input id="n" type="text" maxlength="120"></label>
+  <div style="margin-top:10px"><button class="p" id="add">Speichern</button></div>
+  <p class="msg" id="amsg"></p>
+</section>
+
+<section class="card cd">
+  <div class="bar">
+    <h2 style="margin:0">Verlauf</h2>
+    <div class="row"><button data-r="7">7 Tage</button><button data-r="30">30 Tage</button><button data-r="0" class="p">Alle</button></div>
+  </div>
+  <div class="sum"><span><i class="dot" style="background:var(--ac)"></i>Systolisch</span><span><i class="dot" style="background:var(--bl)"></i>Diastolisch</span><span><i class="dot" style="background:var(--wa)"></i>Grenzwerte 140/90</span></div>
+  <div id="chart"></div>
+</section>
+
+<section class="card">
+  <div class="bar">
+    <h2 style="margin:0">Übersicht</h2>
+    <div class="row"><button id="csv">CSV exportieren</button></div>
+  </div>
+  <div class="sum" id="sum"></div>
+  <div class="tw"><table>
+    <thead><tr><th>Datum</th><th>Zeit</th><th>Sys</th><th>Dia</th><th>Puls</th><th>Einstufung</th><th>Notiz</th><th></th></tr></thead>
+    <tbody id="tb"></tbody>
+  </table></div>
+  <p class="msg" id="emsg"></p>
+  <p class="hint">Die Daten bleiben nur in diesem Browser gespeichert. Die Einstufung folgt den ESC/ESH-Kategorien und ersetzt keine ärztliche Beurteilung.</p>
+</section>
+</main>
+
+<script>
+const KEY="blutdruck-v1";
+let rows=[];
+const $=id=>document.getElementById(id);
+function load(){try{rows=JSON.parse(localStorage.getItem(KEY)||"[]")}catch(e){rows=[]}}
+function save(){try{localStorage.setItem(KEY,JSON.stringify(rows))}catch(e){$("emsg").textContent="Speichern im Browser nicht möglich. Bitte die Liste exportieren."}}
+function cat(s,d){
+  if(s>=180||d>=110)return["Hypertonie Grad 3","var(--hi)"];
+  if(s>=160||d>=100)return["Hypertonie Grad 2","var(--hi)"];
+  if(s>=140||d>=90)return["Hypertonie Grad 1","var(--hi)"];
+  if(s>=130||d>=85)return["Hochnormal","var(--wa)"];
+  if(s>=120||d>=80)return["Normal","var(--ok)"];
+  return["Optimal","var(--ok)"];
+}
+function now(){const x=new Date(),p=n=>String(n).padStart(2,"0");
+  $("d").value=x.getFullYear()+"-"+p(x.getMonth()+1)+"-"+p(x.getDate());
+  $("t").value=p(x.getHours())+":"+p(x.getMinutes());}
+function fmtD(s){const a=s.split("-");return a.length===3?a[2]+"."+a[1]+"."+a[0]:s}
+function render(){
+  rows.sort((a,b)=>(b.d+b.t).localeCompare(a.d+a.t));
+  const tb=$("tb");tb.textContent="";
+  rows.forEach((r,i)=>{
+    const tr=document.createElement("tr");
+    const c=cat(r.s,r.di);
+    const cells=[fmtD(r.d),r.t,r.s,r.di,r.pu||"–"];
+    cells.forEach(v=>{const td=document.createElement("td");td.textContent=v;tr.appendChild(td)});
+    const tc=document.createElement("td");
+    const dot=document.createElement("span");dot.className="dot";dot.style.background=c[1];
+    tc.appendChild(dot);tc.appendChild(document.createTextNode(c[0]));tr.appendChild(tc);
+    const tn=document.createElement("td");tn.textContent=r.n||"";tr.appendChild(tn);
+    const tx=document.createElement("td");const b=document.createElement("button");
+    b.className="x";b.textContent="✕";b.title="Löschen";
+    b.onclick=()=>{if(b.dataset.s){rows.splice(i,1);save();render()}else{b.dataset.s=1;b.textContent="Sicher?";setTimeout(()=>{b.dataset.s="";b.textContent="✕"},2500)}};
+    tx.appendChild(b);tr.appendChild(tx);tb.appendChild(tr);
+  });
+  const sm=$("sum");
+  if(rows.length){
+    const avg=k=>Math.round(rows.reduce((a,r)=>a+(+r[k]||0),0)/rows.length);
+    const pr=rows.filter(r=>r.pu);
+    sm.textContent="";
+    [rows.length+" Messungen","Ø "+avg("s")+"/"+avg("di")+" mmHg",pr.length?"Ø Puls "+Math.round(pr.reduce((a,r)=>a+ +r.pu,0)/pr.length):""]
+      .filter(Boolean).forEach(t=>{const s=document.createElement("span");s.textContent=t;sm.appendChild(s)});
+  }else sm.textContent="Noch keine Messungen.";
+  drawChart();
+}
+let rng=0;
+function drawChart(){
+  const box=$("chart");box.textContent="";
+  let a=rows.slice().sort((x,y)=>(x.d+x.t).localeCompare(y.d+y.t));
+  if(rng){const p=n=>String(n).padStart(2,"0"),l=new Date(Date.now()-rng*864e5);
+    const iso=l.getFullYear()+"-"+p(l.getMonth()+1)+"-"+p(l.getDate());a=a.filter(r=>r.d>=iso)}
+  document.querySelectorAll("[data-r]").forEach(b=>b.className=(+b.dataset.r===rng)?"p":"");
+  if(a.length<2){box.className="msg";box.textContent=a.length?"Für den Verlauf werden mindestens zwei Messungen benötigt.":"Noch keine Messungen im gewählten Zeitraum.";return}
+  box.className="";
+  const NS="http://www.w3.org/2000/svg",W=640,H=260,L=40,R=14,T=14,B=34;
+  const lo=Math.floor((Math.min(60,...a.map(r=>+r.di))-10)/10)*10,hi=Math.ceil((Math.max(150,...a.map(r=>+r.s))+10)/10)*10;
+  const X=i=>L+(W-L-R)*i/(a.length-1),Y=v=>T+(H-T-B)*(1-(v-lo)/(hi-lo));
+  const svg=document.createElementNS(NS,"svg");svg.setAttribute("viewBox","0 0 "+W+" "+H);svg.style.width="100%";svg.style.height="auto";
+  const el=(n,at,tx)=>{const e=document.createElementNS(NS,n);for(const k in at)e.setAttribute(k,at[k]);if(tx!=null)e.textContent=tx;svg.appendChild(e);return e};
+  for(let v=lo;v<=hi;v+=20){el("line",{x1:L,x2:W-R,y1:Y(v),y2:Y(v),stroke:"var(--bd)","stroke-width":1});el("text",{x:L-6,y:Y(v)+4,"text-anchor":"end","font-size":11,fill:"var(--mu)"},v)}
+  [140,90].forEach(v=>{el("line",{x1:L,x2:W-R,y1:Y(v),y2:Y(v),stroke:"var(--wa)","stroke-dasharray":"5 4","stroke-width":1.2});
+    el("text",{x:W-R,y:Y(v)-4,"text-anchor":"end","font-size":10,fill:"var(--wa)"},v+" mmHg")});
+  [["s","var(--ac)"],["di","var(--bl)"]].forEach(([k,c])=>{
+    el("polyline",{points:a.map((r,i)=>X(i)+","+Y(r[k])).join(" "),fill:"none",stroke:c,"stroke-width":2.2,"stroke-linejoin":"round"});
+    a.forEach((r,i)=>{const d=el("circle",{cx:X(i),cy:Y(r[k]),r:3.5,fill:c});const t=document.createElementNS(NS,"title");t.textContent=fmtD(r.d)+" "+r.t+": "+r.s+"/"+r.di;d.appendChild(t)})});
+  const st=Math.max(1,Math.ceil(a.length/5));
+  a.forEach((r,i)=>{if(i%st===0||i===a.length-1)el("text",{x:X(i),y:H-12,"text-anchor":i===0?"start":i===a.length-1?"end":"middle","font-size":11,fill:"var(--mu)"},fmtD(r.d).slice(0,6))});
+  box.appendChild(svg);
+}
+document.querySelectorAll("[data-r]").forEach(b=>b.onclick=()=>{rng=+b.dataset.r;drawChart()});
+$("add").onclick=()=>{
+  const s=+$("s").value,di=+$("di").value,pu=+$("pu").value;
+  const m=$("amsg");m.className="msg e";
+  if(!$("d").value||!$("t").value){m.textContent="Bitte Datum und Uhrzeit angeben.";return}
+  if(!(s>=50&&s<=300)||!(di>=30&&di<=200)){m.textContent="Bitte gültige Werte für Systolisch und Diastolisch eintragen.";return}
+  if(di>=s){m.textContent="Der diastolische Wert muss kleiner als der systolische sein.";return}
+  rows.push({d:$("d").value,t:$("t").value,s,di,pu:pu||"",n:$("n").value.trim()});
+  save();render();
+  ["s","di","pu","n"].forEach(k=>$(k).value="");now();
+  m.className="msg";m.textContent="Messung gespeichert.";
+};
+function q(v){v=String(v==null?"":v);return /[";\n]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v}
+$("csv").onclick=async()=>{
+  const m=$("emsg");m.className="msg";
+  if(!rows.length){m.textContent="Es gibt noch nichts zu exportieren.";return}
+  const head="Datum;Uhrzeit;Systolisch;Diastolisch;Puls;Einstufung;Notiz";
+  const lines=rows.map(r=>[fmtD(r.d),r.t,r.s,r.di,r.pu,cat(r.s,r.di)[0],r.n].map(q).join(";"));
+  const data="\ufeff"+[head].concat(lines).join("\r\n");
+  try{
+    const fn="blutdruck-"+new Date().toISOString().slice(0,10)+".csv";
+    const dl=window.claude?await claude.use("downloads"):null;
+    if(dl){await dl.save({filename:fn,data})}
+    else{const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([data],{type:"text/csv;charset=utf-8"}));a.download=fn;document.body.appendChild(a);a.click();a.remove()}
+    m.textContent="Export gestartet.";
+  }catch(e){m.className="msg e";m.textContent=e&&e.code==="declined"?"Export abgebrochen.":"Export fehlgeschlagen."}
+};
+function shrink(file){return new Promise((res,rej)=>{
+  const img=new Image(),u=URL.createObjectURL(file);
+  img.onload=()=>{const k=Math.min(1,1600/Math.max(img.width,img.height));
+    const c=document.createElement("canvas");c.width=Math.round(img.width*k);c.height=Math.round(img.height*k);
+    c.getContext("2d").drawImage(img,0,0,c.width,c.height);URL.revokeObjectURL(u);
+    c.toBlob(b=>b?res(b):rej(new Error("blob")),"image/jpeg",.85)};
+  img.onerror=()=>{URL.revokeObjectURL(u);rej(new Error("img"))};img.src=u})}
+$("photo").onchange=async e=>{
+  const f=e.target.files[0];if(!f)return;
+  const m=$("pmsg");m.className="msg";m.textContent="Foto wird ausgewertet …";
+  try{
+    const sample=window.claude?await claude.use("sample"):null;
+    const lim=sample?await sample.limits():null;
+    if(!sample||!lim||!lim.images){m.className="msg e";m.textContent="Die Foto-Erkennung ist nur in der Claude-Version dieser App verfügbar. Bitte die Werte manuell eintragen.";return}
+    const blob=await shrink(f);
+    const out=await sample.json("Das Bild zeigt das Display eines Blutdruckmessgeräts oder einen Ausdruck davon. Lies die Werte ab. Antworte ausschließlich mit JSON im Format {\"sys\":Zahl,\"dia\":Zahl,\"pulse\":Zahl oder null,\"date\":\"YYYY-MM-DD\" oder null,\"time\":\"HH:MM\" oder null}. Systolisch ist der obere Wert, diastolisch der untere. Sind die Werte nicht eindeutig lesbar, antworte mit {\"sys\":null,\"dia\":null,\"pulse\":null,\"date\":null,\"time\":null}. Rate nichts.",{images:[blob],modelTier:"default"});
+    if(!out||!out.sys||!out.dia){m.className="msg e";m.textContent="Es konnten keine Werte sicher erkannt werden. Bitte ein schärferes Foto wählen oder manuell eintragen.";return}
+    $("s").value=out.sys;$("di").value=out.dia;$("pu").value=out.pulse||"";
+    if(/^\d{4}-\d{2}-\d{2}$/.test(out.date||""))$("d").value=out.date;
+    if(/^\d{2}:\d{2}$/.test(out.time||""))$("t").value=out.time;
+    m.textContent="Erkannt: "+out.sys+"/"+out.di+(out.pulse?", Puls "+out.pulse:"")+". Bitte prüfen und im Formular unten auf „Speichern“ tippen.";
+    $("add").scrollIntoView({behavior:"smooth",block:"center"});
+  }catch(err){
+    m.className="msg e";
+    m.textContent=err&&err.code==="not_granted"?"Ohne Freigabe kann das Foto nicht ausgewertet werden.":err&&err.code==="rate_limited"?"Zu viele Anfragen. Bitte kurz warten.":"Die Auswertung ist fehlgeschlagen. Bitte manuell eintragen.";
+  }finally{e.target.value=""}
+};
+load();now();render();
+if("serviceWorker" in navigator)navigator.serviceWorker.register("sw.js").catch(()=>{});
+</script>
+</body>
+</html>
