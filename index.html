@@ -199,13 +199,58 @@ function shrink(file){return new Promise((res,rej)=>{
     c.getContext("2d").drawImage(img,0,0,c.width,c.height);URL.revokeObjectURL(u);
     c.toBlob(b=>b?res(b):rej(new Error("blob")),"image/jpeg",.85)};
   img.onerror=()=>{URL.revokeObjectURL(u);rej(new Error("img"))};img.src=u})}
+let ocrW=null;
+function toCanvas(file,inv){return new Promise((res,rej)=>{
+  const img=new Image(),u=URL.createObjectURL(file);
+  img.onload=()=>{const k=Math.min(1,1400/Math.max(img.width,img.height));
+    const c=document.createElement("canvas");c.width=Math.round(img.width*k);c.height=Math.round(img.height*k);
+    const x=c.getContext("2d");x.drawImage(img,0,0,c.width,c.height);URL.revokeObjectURL(u);
+    const id=x.getImageData(0,0,c.width,c.height),d=id.data,n=c.width*c.height,g=new Uint8Array(n),h=new Array(256).fill(0);
+    for(let i=0;i<n;i++){const v=(d[i*4]*.299+d[i*4+1]*.587+d[i*4+2]*.114)|0;g[i]=v;h[v]++}
+    let sum=0;for(let i=0;i<256;i++)sum+=i*h[i];
+    let sB=0,wB=0,mx=0,th=127;
+    for(let i=0;i<256;i++){wB+=h[i];if(!wB)continue;const wF=n-wB;if(!wF)break;sB+=i*h[i];const mB=sB/wB,mF=(sum-sB)/wF,b=wB*wF*(mB-mF)*(mB-mF);if(b>mx){mx=b;th=i}}
+    for(let i=0;i<n;i++){let v=g[i]>th?255:0;if(inv)v=255-v;d[i*4]=d[i*4+1]=d[i*4+2]=v;d[i*4+3]=255}
+    x.putImageData(id,0,0);res(c)};
+  img.onerror=()=>{URL.revokeObjectURL(u);rej(new Error("img"))};img.src=u})}
+function allWords(data){
+  if(data.words&&data.words.length)return data.words;
+  const o=[];(data.blocks||[]).forEach(b=>(b.paragraphs||[]).forEach(p=>(p.lines||[]).forEach(l=>(l.words||[]).forEach(w=>o.push(w)))));return o}
+function parseBP(words){
+  const w=words.map(x=>({t:(x.text||"").replace(/\D/g,""),y:x.bbox.y0,x:x.bbox.x0,h:x.bbox.y1-x.bbox.y0}))
+    .filter(x=>/^\d{2,3}$/.test(x.t)&&+x.t>=30&&+x.t<=260);
+  if(w.length<2)return null;
+  const mh=Math.max(...w.map(x=>x.h));
+  const big=w.filter(x=>x.h>=mh*.55).sort((a,b)=>a.y-b.y||a.x-b.x);
+  if(big.length<2)return null;
+  const s=+big[0].t,d=+big[1].t,p=big[2]?+big[2].t:0;
+  if(s<70||s>260||d<30||d>160||d>=s)return null;
+  return{s,d,p:(p>=30&&p<=220)?p:""}}
+async function localOCR(f,m){
+  try{
+    if(!window.Tesseract){m.textContent="Texterkennung wird geladen …";
+      await new Promise((ok,no)=>{const s=document.createElement("script");s.src="https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js";s.onload=ok;s.onerror=()=>no(new Error("load"));document.head.appendChild(s)})}
+    if(!ocrW){m.textContent="Sprachdaten werden geladen (nur beim ersten Mal) …";
+      ocrW=await Tesseract.createWorker("eng");
+      await ocrW.setParameters({tessedit_char_whitelist:"0123456789",tessedit_pageseg_mode:"11"})}
+    m.textContent="Foto wird ausgewertet …";
+    let r=null;
+    for(const inv of [false,true]){const c=await toCanvas(f,inv);const {data}=await ocrW.recognize(c);r=parseBP(allWords(data));if(r)break}
+    if(!r){m.className="msg e";m.textContent="Es konnten keine Werte sicher erkannt werden. Bitte das Display frontal, scharf und ohne Spiegelung fotografieren oder manuell eintragen.";return}
+    $("s").value=r.s;$("di").value=r.d;$("pu").value=r.p;
+    m.textContent="Erkannt: "+r.s+"/"+r.d+(r.p?", Puls "+r.p:"")+". Bitte mit dem Display vergleichen und im Formular unten auf „Speichern“ tippen.";
+    $("add").scrollIntoView({behavior:"smooth",block:"center"});
+  }catch(err){
+    m.className="msg e";
+    m.textContent=navigator.onLine?"Die Erkennung konnte nicht gestartet werden. Bitte die Werte manuell eintragen.":"Für die erste Erkennung wird einmal eine Internetverbindung benötigt. Bitte die Werte manuell eintragen."}
+}
 $("photo").onchange=async e=>{
   const f=e.target.files[0];if(!f)return;
   const m=$("pmsg");m.className="msg";m.textContent="Foto wird ausgewertet …";
   try{
     const sample=window.claude?await claude.use("sample"):null;
     const lim=sample?await sample.limits():null;
-    if(!sample||!lim||!lim.images){m.className="msg e";m.textContent="Die Foto-Erkennung ist nur in der Claude-Version dieser App verfügbar. Bitte die Werte manuell eintragen.";return}
+    if(!sample||!lim||!lim.images){await localOCR(f,m);return}
     const blob=await shrink(f);
     const out=await sample.json("Das Bild zeigt das Display eines Blutdruckmessgeräts oder einen Ausdruck davon. Lies die Werte ab. Antworte ausschließlich mit JSON im Format {\"sys\":Zahl,\"dia\":Zahl,\"pulse\":Zahl oder null,\"date\":\"YYYY-MM-DD\" oder null,\"time\":\"HH:MM\" oder null}. Systolisch ist der obere Wert, diastolisch der untere. Sind die Werte nicht eindeutig lesbar, antworte mit {\"sys\":null,\"dia\":null,\"pulse\":null,\"date\":null,\"time\":null}. Rate nichts.",{images:[blob],modelTier:"default"});
     if(!out||!out.sys||!out.dia){m.className="msg e";m.textContent="Es konnten keine Werte sicher erkannt werden. Bitte ein schärferes Foto wählen oder manuell eintragen.";return}
@@ -220,6 +265,7 @@ $("photo").onchange=async e=>{
   }finally{e.target.value=""}
 };
 load();now();render();
+if(!window.claude)$("pmsg").textContent="Foto vom Display des Messgeräts auswählen. Die Erkennung läuft auf deinem Gerät, die Werte bitte immer kontrollieren.";
 if("serviceWorker" in navigator)navigator.serviceWorker.register("sw.js").catch(()=>{});
 </script>
 </body>
