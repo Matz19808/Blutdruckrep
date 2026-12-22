@@ -64,6 +64,7 @@ th{color:var(--mu);font-weight:600;font-size:.8rem}
     <div style="position:absolute;left:8%;top:15%;width:84%;height:70%;border:3px solid #fff;border-radius:10px;box-shadow:0 0 0 999px rgba(0,0,0,.45)"></div>
   </div>
   <p class="msg" id="lmsg"></p>
+  <div class="row" style="margin-bottom:8px"><button class="p" id="lshot" hidden>Jetzt auslesen</button></div>
   <div class="row" id="lc" hidden><button class="p" id="lok">Übernehmen</button><button id="lagain">Weiter suchen</button></div>
 </section>
 
@@ -104,6 +105,13 @@ th{color:var(--mu);font-weight:600;font-size:.8rem}
   </table></div>
   <p class="msg" id="emsg"></p>
   <p class="hint">Die Daten bleiben nur in diesem Browser gespeichert. Die Einstufung folgt den ESC/ESH-Kategorien und ersetzt keine ärztliche Beurteilung.</p>
+</section>
+<section class="card" id="kcard" hidden>
+  <h2>Claude-Erkennung (optional)</h2>
+  <p class="hint" style="margin:0 0 8px">Mit eigenem Anthropic-Schlüssel liest Claude die Fotos aus. Das ist deutlich genauer als die Erkennung auf dem Gerät. Das Foto wird dann an Anthropic gesendet, und jede Auslesung kostet wenige Cent. Der Schlüssel bleibt nur auf diesem Gerät gespeichert.</p>
+  <input id="key" type="password" placeholder="API-Schlüssel (sk-ant-…)" autocomplete="off">
+  <div class="row" style="margin-top:8px"><button id="ksave">Speichern</button><button id="kdel">Entfernen</button></div>
+  <p class="msg" id="kmsg"></p>
 </section>
 </main>
 
@@ -266,6 +274,14 @@ async function readEl(el,sw,sh,crop,quick){
 const fmtR=r=>r.s+"/"+r.d+(r.p?", Puls "+r.p:"");
 async function localOCR(f,m){
   try{
+    if(getKey()){
+      m.textContent="Claude liest das Display …";
+      const im=await new Promise((ok,no)=>{const i=new Image(),u=URL.createObjectURL(f);i.onload=()=>{URL.revokeObjectURL(u);ok(i)};i.onerror=no;i.src=u});
+      let r;try{r=await claudeRead(shotB64(im,im.naturalWidth,im.naturalHeight,null,1600))}catch(e){m.className="msg e";m.textContent=cErr(e);return}
+      if(!r){m.className="msg e";m.textContent="Claude konnte keine sicheren Werte erkennen. Bitte ein schärferes Foto wählen oder manuell eintragen.";return}
+      $("s").value=r.s;$("di").value=r.d;$("pu").value=r.p;
+      m.textContent="Erkannt: "+fmtR(r)+". Bitte mit dem Display vergleichen und unten auf „Speichern“ tippen.";
+      $("add").scrollIntoView({behavior:"smooth",block:"center"});return}
     m.textContent="Texterkennung wird vorbereitet (beim ersten Mal mit Internet) …";
     const img=await new Promise((ok,no)=>{const i=new Image(),u=URL.createObjectURL(f);i.onload=()=>{URL.revokeObjectURL(u);ok(i)};i.onerror=no;i.src=u});
     m.textContent="Foto wird ausgewertet …";
@@ -292,18 +308,50 @@ async function lloop(){
     if(key&&hist.filter(x=>x===key).length>=3){running=false;cand=r;m.className="msg";m.textContent="Erkannt: "+fmtR(r)+". Stimmt das mit dem Display überein?";$("lc").hidden=false;return}
     m.className="msg";m.textContent=key?"Prüfe: "+key+" …":"Display im weißen Rahmen ausrichten, ruhig halten …";
     await new Promise(z=>setTimeout(z,120))}}
+const KK="bp-claude-key";
+const getKey=()=>{try{return localStorage.getItem(KK)||""}catch(e){return ""}};
+function shotB64(el,sw,sh,crop,max){
+  const [fx,fy,fw,fh]=crop||[0,0,1,1],cw=sw*fw,ch=sh*fh,k=Math.min(1,max/Math.max(cw,ch));
+  const c=document.createElement("canvas");c.width=Math.round(cw*k);c.height=Math.round(ch*k);
+  c.getContext("2d").drawImage(el,sw*fx,sh*fy,cw,ch,0,0,c.width,c.height);
+  return c.toDataURL("image/jpeg",.9).split(",")[1]}
+async function claudeRead(b64){
+  const res=await fetch("https://api.anthropic.com/v1/messages",{method:"POST",
+    headers:{"content-type":"application/json","x-api-key":getKey(),"anthropic-version":"2023-06-01","anthropic-dangerous-direct-browser-access":"true"},
+    body:JSON.stringify({model:"claude-sonnet-5-5",max_tokens:200,messages:[{role:"user",content:[
+      {type:"image",source:{type:"base64",media_type:"image/jpeg",data:b64}},
+      {type:"text",text:"Das Bild zeigt das Display eines Blutdruckmessgeräts. Lies die Werte ab. Antworte ausschließlich mit JSON im Format {\"sys\":Zahl,\"dia\":Zahl,\"pulse\":Zahl oder null}. Systolisch ist der obere Wert, diastolisch der untere. Sind die Werte nicht eindeutig lesbar, antworte mit {\"sys\":null,\"dia\":null,\"pulse\":null}. Rate nichts."}]}]})});
+  if(res.status===401)throw new Error("key");
+  if(!res.ok)throw new Error("http"+res.status);
+  const j=await res.json();
+  const t=(j.content||[]).map(x=>x.text||"").join("").replace(/```json|```/g,"").trim();
+  const o=JSON.parse(t),s=+o.sys,d=+o.dia,p=+o.pulse;
+  if(!(s>=70&&s<=260&&d>=30&&d<=160&&d<s))return null;
+  return{s,d,p:(p>=30&&p<=220)?p:""}}
+const cErr=e=>e&&e.message==="key"?"Der API-Schlüssel wurde abgelehnt. Bitte unten prüfen.":navigator.onLine?"Die Claude-Auslesung ist fehlgeschlagen. Bitte später erneut versuchen oder manuell eintragen.":"Keine Internetverbindung."
+$("ksave").onclick=()=>{const v=$("key").value.trim(),m=$("kmsg");
+  if(!/^sk-ant-/.test(v)){m.className="msg e";m.textContent="Das sieht nicht wie ein Anthropic-Schlüssel aus (beginnt mit sk-ant-).";return}
+  try{localStorage.setItem(KK,v);$("key").value="";m.className="msg";m.textContent="Gespeichert. Fotos werden jetzt mit Claude ausgelesen."}catch(e){m.className="msg e";m.textContent="Speichern im Browser nicht möglich."}};
+$("kdel").onclick=()=>{try{localStorage.removeItem(KK)}catch(e){}$("kmsg").className="msg";$("kmsg").textContent="Schlüssel entfernt. Es wird wieder die Erkennung auf dem Gerät genutzt."};
+$("lshot").onclick=async()=>{
+  const v=$("lv"),m=$("lmsg");m.className="msg";m.textContent="Claude liest das Display …";$("lshot").disabled=true;
+  try{const r=await claudeRead(shotB64(v,v.videoWidth,v.videoHeight,LCROP,1280));
+    if(!r){m.className="msg e";m.textContent="Keine sicheren Werte erkannt. Bitte neu ausrichten und erneut auslesen."}
+    else{cand=r;m.textContent="Erkannt: "+fmtR(r)+". Stimmt das mit dem Display überein?";$("lc").hidden=false}}
+  catch(e){m.className="msg e";m.textContent=cErr(e)}
+  $("lshot").disabled=false};
 $("lopen").onclick=async()=>{
   const m=$("lmsg");$("live").hidden=false;m.className="msg";m.textContent="Kamera wird gestartet …";
   try{
     stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:"environment"},width:{ideal:1280},height:{ideal:720}},audio:false});
     const v=$("lv");v.srcObject=stream;await v.play();
     $("live").scrollIntoView({behavior:"smooth"});
-    m.textContent="Texterkennung wird vorbereitet (beim ersten Mal mit Internet) …";
-    lloop();
+    if(getKey()){$("lshot").hidden=false;m.textContent="Display im weißen Rahmen ausrichten und auf „Jetzt auslesen“ tippen."}
+    else{$("lshot").hidden=true;m.textContent="Texterkennung wird vorbereitet (beim ersten Mal mit Internet) …";lloop()}
   }catch(e){m.className="msg e";m.textContent="Kein Zugriff auf die Kamera. Bitte die Kamera-Berechtigung für diese Seite erlauben.";}
 };
 $("lclose").onclick=lclose;
-$("lagain").onclick=()=>lloop();
+$("lagain").onclick=()=>{if(getKey()){$("lc").hidden=true;cand=null;$("lmsg").className="msg";$("lmsg").textContent="Neu ausrichten und auf „Jetzt auslesen“ tippen."}else lloop()};
 $("lok").onclick=()=>{
   if(!cand)return;
   now();$("s").value=cand.s;$("di").value=cand.d;$("pu").value=cand.p;
@@ -331,7 +379,7 @@ $("photo").onchange=async e=>{
   }finally{e.target.value=""}
 };
 load();now();render();
-if(!window.claude){$("lopen").hidden=false;$("pmsg").textContent="Foto vom Display des Messgeräts auswählen. Die Erkennung läuft auf deinem Gerät, die Werte bitte immer kontrollieren."}
+if(!window.claude){$("lopen").hidden=false;$("kcard").hidden=false;$("pmsg").textContent="Foto vom Display des Messgeräts auswählen. Die Erkennung läuft auf deinem Gerät, die Werte bitte immer kontrollieren."}
 if("serviceWorker" in navigator)navigator.serviceWorker.register("sw.js").catch(()=>{});
 </script>
 </body>
