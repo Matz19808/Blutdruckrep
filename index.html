@@ -53,7 +53,18 @@ th{color:var(--mu);font-weight:600;font-size:.8rem}
 <section class="card">
   <h2>Messung per Foto erfassen</h2>
   <input id="photo" type="file" accept="image/*">
+  <button id="lopen" style="margin-top:8px" hidden>Live-Kamera öffnen</button>
   <p class="msg" id="pmsg">Foto vom Display des Messgeräts auswählen. Die erkannten Werte erscheinen unten zur Kontrolle.</p>
+</section>
+
+<section class="card" id="live" hidden>
+  <div class="bar"><h2 style="margin:0">Live-Auslesen</h2><button id="lclose">Schließen</button></div>
+  <div id="lw" style="position:relative;overflow:hidden;border-radius:10px;background:#000">
+    <video id="lv" playsinline muted style="width:100%;display:block"></video>
+    <div style="position:absolute;left:8%;top:15%;width:84%;height:70%;border:3px solid #fff;border-radius:10px;box-shadow:0 0 0 999px rgba(0,0,0,.45)"></div>
+  </div>
+  <p class="msg" id="lmsg"></p>
+  <div class="row" id="lc" hidden><button class="p" id="lok">Übernehmen</button><button id="lagain">Weiter suchen</button></div>
 </section>
 
 <section class="card">
@@ -199,20 +210,39 @@ function shrink(file){return new Promise((res,rej)=>{
     c.getContext("2d").drawImage(img,0,0,c.width,c.height);URL.revokeObjectURL(u);
     c.toBlob(b=>b?res(b):rej(new Error("blob")),"image/jpeg",.85)};
   img.onerror=()=>{URL.revokeObjectURL(u);rej(new Error("img"))};img.src=u})}
-let ocrW=null;
-function toCanvas(file,inv){return new Promise((res,rej)=>{
-  const img=new Image(),u=URL.createObjectURL(file);
-  img.onload=()=>{const k=Math.min(1,1400/Math.max(img.width,img.height));
-    const c=document.createElement("canvas");c.width=Math.round(img.width*k);c.height=Math.round(img.height*k);
-    const x=c.getContext("2d");x.drawImage(img,0,0,c.width,c.height);URL.revokeObjectURL(u);
-    const id=x.getImageData(0,0,c.width,c.height),d=id.data,n=c.width*c.height,g=new Uint8Array(n),h=new Array(256).fill(0);
-    for(let i=0;i<n;i++){const v=(d[i*4]*.299+d[i*4+1]*.587+d[i*4+2]*.114)|0;g[i]=v;h[v]++}
+const wk={};
+function loadTess(){return new Promise((ok,no)=>{if(window.Tesseract)return ok();const s=document.createElement("script");s.src="https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js";s.onload=ok;s.onerror=()=>no(new Error("load"));document.head.appendChild(s)})}
+async function getW(k){
+  if(k in wk)return wk[k];
+  try{await loadTess();
+    const o=k==="ssd"?{langPath:new URL("./",location.href).href.replace(/\/$/,""),gzip:false}:{};
+    const w=await Tesseract.createWorker(k==="ssd"?"ssd_int":"eng",1,o);
+    await w.setParameters({tessedit_char_whitelist:"0123456789",tessedit_pageseg_mode:"11"});
+    return wk[k]=w}
+  catch(e){if(k==="eng")throw e;return wk[k]=null}}
+function prep(el,sw,sh,crop,mode,inv){
+  const [fx,fy,fw,fh]=crop||[0,0,1,1],cw=sw*fw,ch=sh*fh,k=Math.min(3,(crop?1000:1400)/Math.max(cw,ch));
+  const W=Math.round(cw*k),H=Math.round(ch*k),c=document.createElement("canvas");c.width=W;c.height=H;
+  const x=c.getContext("2d");x.drawImage(el,sw*fx,sh*fy,cw,ch,0,0,W,H);
+  const id=x.getImageData(0,0,W,H),d=id.data,n=W*H,g=new Uint8Array(n);
+  for(let i=0;i<n;i++)g[i]=(d[i*4]*.299+d[i*4+1]*.587+d[i*4+2]*.114)|0;
+  const out=new Uint8Array(n);
+  if(mode==="o"){
+    const h=new Array(256).fill(0);for(let i=0;i<n;i++)h[g[i]]++;
     let sum=0;for(let i=0;i<256;i++)sum+=i*h[i];
     let sB=0,wB=0,mx=0,th=127;
     for(let i=0;i<256;i++){wB+=h[i];if(!wB)continue;const wF=n-wB;if(!wF)break;sB+=i*h[i];const mB=sB/wB,mF=(sum-sB)/wF,b=wB*wF*(mB-mF)*(mB-mF);if(b>mx){mx=b;th=i}}
-    for(let i=0;i<n;i++){let v=g[i]>th?255:0;if(inv)v=255-v;d[i*4]=d[i*4+1]=d[i*4+2]=v;d[i*4+3]=255}
-    x.putImageData(id,0,0);res(c)};
-  img.onerror=()=>{URL.revokeObjectURL(u);rej(new Error("img"))};img.src=u})}
+    for(let i=0;i<n;i++)out[i]=g[i]>th?255:0;
+  }else{
+    const R=Math.max(8,W>>4),I=new Float64Array((W+1)*(H+1));
+    for(let y=0;y<H;y++){let r=0;for(let xx=0;xx<W;xx++){r+=g[y*W+xx];I[(y+1)*(W+1)+xx+1]=I[y*(W+1)+xx+1]+r}}
+    for(let y=0;y<H;y++){const y0=Math.max(0,y-R),y1=Math.min(H,y+R+1);
+      for(let xx=0;xx<W;xx++){const x0=Math.max(0,xx-R),x1=Math.min(W,xx+R+1);
+        const s=I[y1*(W+1)+x1]-I[y0*(W+1)+x1]-I[y1*(W+1)+x0]+I[y0*(W+1)+x0];
+        out[y*W+xx]=g[y*W+xx]>s/((x1-x0)*(y1-y0))-10?255:0}}
+  }
+  for(let i=0;i<n;i++){const v=inv?255-out[i]:out[i];d[i*4]=d[i*4+1]=d[i*4+2]=v;d[i*4+3]=255}
+  x.putImageData(id,0,0);return c}
 function allWords(data){
   if(data.words&&data.words.length)return data.words;
   const o=[];(data.blocks||[]).forEach(b=>(b.paragraphs||[]).forEach(p=>(p.lines||[]).forEach(l=>(l.words||[]).forEach(w=>o.push(w)))));return o}
@@ -226,24 +256,60 @@ function parseBP(words){
   const s=+big[0].t,d=+big[1].t,p=big[2]?+big[2].t:0;
   if(s<70||s>260||d<30||d>160||d>=s)return null;
   return{s,d,p:(p>=30&&p<=220)?p:""}}
+async function readEl(el,sw,sh,crop,quick){
+  const vars=quick?[["o",0],["o",1]]:[["o",0],["o",1],["a",0],["a",1]];
+  for(const [mode,inv] of vars){
+    const c=prep(el,sw,sh,crop,mode,inv);
+    for(const k of ["ssd","eng"]){const w=await getW(k);if(!w)continue;
+      const {data}=await w.recognize(c);const r=parseBP(allWords(data));if(r)return r}}
+  return null}
+const fmtR=r=>r.s+"/"+r.d+(r.p?", Puls "+r.p:"");
 async function localOCR(f,m){
   try{
-    if(!window.Tesseract){m.textContent="Texterkennung wird geladen …";
-      await new Promise((ok,no)=>{const s=document.createElement("script");s.src="https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js";s.onload=ok;s.onerror=()=>no(new Error("load"));document.head.appendChild(s)})}
-    if(!ocrW){m.textContent="Sprachdaten werden geladen (nur beim ersten Mal) …";
-      ocrW=await Tesseract.createWorker("eng");
-      await ocrW.setParameters({tessedit_char_whitelist:"0123456789",tessedit_pageseg_mode:"11"})}
+    m.textContent="Texterkennung wird vorbereitet (beim ersten Mal mit Internet) …";
+    const img=await new Promise((ok,no)=>{const i=new Image(),u=URL.createObjectURL(f);i.onload=()=>{URL.revokeObjectURL(u);ok(i)};i.onerror=no;i.src=u});
     m.textContent="Foto wird ausgewertet …";
-    let r=null;
-    for(const inv of [false,true]){const c=await toCanvas(f,inv);const {data}=await ocrW.recognize(c);r=parseBP(allWords(data));if(r)break}
-    if(!r){m.className="msg e";m.textContent="Es konnten keine Werte sicher erkannt werden. Bitte das Display frontal, scharf und ohne Spiegelung fotografieren oder manuell eintragen.";return}
+    const r=await readEl(img,img.naturalWidth,img.naturalHeight,null,false);
+    if(!r){m.className="msg e";m.textContent="Es konnten keine Werte sicher erkannt werden. Bitte nutze „Live-Kamera öffnen“ oder trage die Werte manuell ein.";return}
     $("s").value=r.s;$("di").value=r.d;$("pu").value=r.p;
-    m.textContent="Erkannt: "+r.s+"/"+r.d+(r.p?", Puls "+r.p:"")+". Bitte mit dem Display vergleichen und im Formular unten auf „Speichern“ tippen.";
+    m.textContent="Erkannt: "+fmtR(r)+". Bitte mit dem Display vergleichen und unten auf „Speichern“ tippen.";
     $("add").scrollIntoView({behavior:"smooth",block:"center"});
   }catch(err){
     m.className="msg e";
-    m.textContent=navigator.onLine?"Die Erkennung konnte nicht gestartet werden. Bitte die Werte manuell eintragen.":"Für die erste Erkennung wird einmal eine Internetverbindung benötigt. Bitte die Werte manuell eintragen."}
+    m.textContent=navigator.onLine?"Die Erkennung konnte nicht gestartet werden. Bitte die Werte manuell eintragen.":"Für die erste Erkennung wird einmal Internet benötigt. Bitte die Werte manuell eintragen."}
 }
+// ---- Live-Auslesen
+let stream=null,running=false,cand=null;
+const LCROP=[.08,.15,.84,.7];
+function lclose(){running=false;if(stream){stream.getTracks().forEach(t=>t.stop());stream=null}$("live").hidden=true}
+async function lloop(){
+  const v=$("lv"),m=$("lmsg");let hist=[];running=true;$("lc").hidden=true;cand=null;
+  while(running){
+    let r=null;
+    try{r=await readEl(v,v.videoWidth,v.videoHeight,LCROP,true)}catch(e){m.className="msg e";m.textContent="Die Erkennung konnte nicht gestartet werden.";running=false;return}
+    if(!running)return;
+    const key=r?fmtR(r):null;hist.push(key);hist=hist.slice(-6);
+    if(key&&hist.filter(x=>x===key).length>=3){running=false;cand=r;m.className="msg";m.textContent="Erkannt: "+fmtR(r)+". Stimmt das mit dem Display überein?";$("lc").hidden=false;return}
+    m.className="msg";m.textContent=key?"Prüfe: "+key+" …":"Display im weißen Rahmen ausrichten, ruhig halten …";
+    await new Promise(z=>setTimeout(z,120))}}
+$("lopen").onclick=async()=>{
+  const m=$("lmsg");$("live").hidden=false;m.className="msg";m.textContent="Kamera wird gestartet …";
+  try{
+    stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:"environment"},width:{ideal:1280},height:{ideal:720}},audio:false});
+    const v=$("lv");v.srcObject=stream;await v.play();
+    $("live").scrollIntoView({behavior:"smooth"});
+    m.textContent="Texterkennung wird vorbereitet (beim ersten Mal mit Internet) …";
+    lloop();
+  }catch(e){m.className="msg e";m.textContent="Kein Zugriff auf die Kamera. Bitte die Kamera-Berechtigung für diese Seite erlauben.";}
+};
+$("lclose").onclick=lclose;
+$("lagain").onclick=()=>lloop();
+$("lok").onclick=()=>{
+  if(!cand)return;
+  now();$("s").value=cand.s;$("di").value=cand.d;$("pu").value=cand.p;
+  $("add").click();lclose();
+  $("add").scrollIntoView({behavior:"smooth",block:"center"});
+};
 $("photo").onchange=async e=>{
   const f=e.target.files[0];if(!f)return;
   const m=$("pmsg");m.className="msg";m.textContent="Foto wird ausgewertet …";
@@ -265,7 +331,7 @@ $("photo").onchange=async e=>{
   }finally{e.target.value=""}
 };
 load();now();render();
-if(!window.claude)$("pmsg").textContent="Foto vom Display des Messgeräts auswählen. Die Erkennung läuft auf deinem Gerät, die Werte bitte immer kontrollieren.";
+if(!window.claude){$("lopen").hidden=false;$("pmsg").textContent="Foto vom Display des Messgeräts auswählen. Die Erkennung läuft auf deinem Gerät, die Werte bitte immer kontrollieren."}
 if("serviceWorker" in navigator)navigator.serviceWorker.register("sw.js").catch(()=>{});
 </script>
 </body>
