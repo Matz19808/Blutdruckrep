@@ -6,7 +6,7 @@
 <meta name="claude:search" content="Blutdruck-Tagebuch: Messwerte (systolisch, diastolisch, Puls) per Foto vom Messgerät auslesen oder manuell eintragen, in einer Tabelle ansehen und als CSV exportieren. Schlichte Tracker-App, auch Blutdruck-Tracker oder Blutdruckpass genannt.">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <link rel="manifest" href="manifest.webmanifest">
-<meta name="theme-color" content="#c0392b">
+<meta name="theme-color" content="#b3261e">
 <link rel="icon" type="image/png" href="icon-192.png">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
 <style>
@@ -281,6 +281,7 @@ $("talk").onclick=()=>{
 };
 $("skip").onclick=()=>next("");
 load();now();render();
+if("serviceWorker" in navigator)navigator.serviceWorker.register("sw.js").catch(()=>{});
 </script>
 </body>
 </html>
